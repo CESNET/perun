@@ -6,6 +6,12 @@
 -- Directly under version number should be version commands. They will be executed in the order they are written here.
 -- Comments are prefixed with -- and can be written only between version blocks, that means not in the lines with commands. They have to be at the start of the line.
 
+3.2.39
+create table consolidator_tokens (id integer not null, token varchar not null, actor varchar not null, ext_source_name varchar not null, ext_source_type varchar not null, ext_source_loa integer not null, user_id integer, additional_information jsonb not null, expiration timestamp not null, created_at timestamp default statement_timestamp() not null, created_by varchar default user not null, consolidated_at timestamp, constraint consolidator_tokens_pk primary key(id), constraint consolidator_tokens_u unique(token), constraint consolidator_tokens_user_fk foreign key(user_id) references users(id) on delete cascade);
+create sequence "consolidator_tokens_id_seq";
+grant all on consolidator_tokens to perun;
+UPDATE configurations SET value='3.2.39' WHERE property='DATABASE VERSION';
+
 3.2.38
 ALTER TABLE application_data ADD COLUMN was_editable boolean DEFAULT true NOT NULL;
 UPDATE configurations SET value='3.2.38' WHERE property='DATABASE VERSION';

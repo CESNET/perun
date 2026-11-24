@@ -78,11 +78,5 @@
             <scope>test</scope>
         </dependency>
 
-        <!-- OTHERS -->
-        <dependency>
-            <groupId>net.jodah</groupId>
-            <artifactId>expiringmap</artifactId>
-        </dependency>
-
     </dependencies>
 </project>

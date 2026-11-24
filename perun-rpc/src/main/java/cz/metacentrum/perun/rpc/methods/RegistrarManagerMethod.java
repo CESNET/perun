@@ -1802,7 +1802,7 @@ public enum RegistrarManagerMethod implements ManagerMethod {
   },
 
   /*#
-   * Get time-limited token proving user identity in external source (for now 3 minutes). It can be used
+   * Get time-limited token proving user identity in external source (for now 5 minutes). It can be used
    * to join user identity with another by calling consolidateIdentityUsingToken() method
    * and passing the token. Please note, that different authz (identity) must be used to perform both calls.
    *
@@ -1811,8 +1811,26 @@ public enum RegistrarManagerMethod implements ManagerMethod {
   getConsolidatorToken {
     @Override
     public String call(ApiCaller ac, Deserializer parms) throws PerunException {
-
+      parms.stateChangingCheck();
       return ac.getRegistrarManager().getConsolidatorManager().getConsolidatorToken(ac.getSession());
+
+    }
+
+  },
+
+  /*#
+   * Gets enriched identity for the identity referenced by consolidator token.
+   *
+   * @param token String Token previously obtained by getConsolidatorToken().
+   * @return EnrichedIdentity Identity represented by the token.
+   * @throw InvalidTokenException When token does not exist or is expired.
+   */
+  getIdentityByConsolidatorToken {
+    @Override
+    public EnrichedIdentity call(ApiCaller ac, Deserializer parms) throws PerunException {
+      parms.stateChangingCheck();
+      return ac.getRegistrarManager().getConsolidatorManager()
+          .getIdentityByConsolidatorToken(ac.getSession(), parms.readString("token"));
 
     }
 
@@ -1853,7 +1871,7 @@ public enum RegistrarManagerMethod implements ManagerMethod {
   consolidateIdentityUsingToken {
     @Override
     public List<UserExtSource> call(ApiCaller ac, Deserializer parms) throws PerunException {
-
+      parms.stateChangingCheck();
       return ac.getRegistrarManager().getConsolidatorManager()
           .consolidateIdentityUsingToken(ac.getSession(), parms.readString("token"));
 
