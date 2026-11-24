@@ -1,4 +1,4 @@
--- database version 3.2.38 (don't forget to update insert statement at the end of file)
+-- database version 3.2.39 (don't forget to update insert statement at the end of file)
 
 -- VOS - virtual organizations
 create table vos (
@@ -682,6 +682,25 @@ create table invitations (
     constraint invitations_app_fk foreign key(application_id) references application(id) on delete set null,
     constraint invitations_vo_fk foreign key(vo_id) references vos(id) on delete cascade,
     constraint invitations_group_fk foreign key(group_id) references groups(id) on delete cascade
+);
+
+-- CONSOLIDATOR_TOKENS - time-limited tokens used to join user identities
+create table consolidator_tokens (
+    id integer not null,
+    token varchar not null,
+    actor varchar not null, -- identity login at token creation time, used for auditing
+    ext_source_name varchar not null, -- identity external source name at token creation time, used for auditing
+    ext_source_type varchar not null, -- identity external source type at token creation time, used for auditing
+    ext_source_loa integer not null, -- identity external source assurance level at token creation time, used for auditing
+    user_id integer, -- Perun user that received the joined identity, set on first consolidation if not already present
+    additional_information jsonb not null, -- full identity payload used for merging identities, excluding access tokens
+    expiration timestamp not null,
+    created_at timestamp default statement_timestamp() not null,
+    created_by varchar default user not null,
+    consolidated_at timestamp, -- timestamp when the token was successfully used for consolidation
+    constraint consolidator_tokens_pk primary key(id),
+    constraint consolidator_tokens_u unique(token),
+    constraint consolidator_tokens_user_fk foreign key(user_id) references users(id) on delete cascade
 );
 
 -- BLOCKED_LOGINS - logins blocked for reservation or setting
@@ -1684,6 +1703,7 @@ create sequence "vos_bans_id_seq";
 create sequence "consents_id_seq";
 create sequence "blocked_logins_id_seq";
 create sequence "invitations_id_seq";
+create sequence "consolidator_tokens_id_seq";
 
 create unique index idx_grp_nam_vo_parentg_u on groups (name,vo_id,coalesce(parent_group_id,'0'));
 create index idx_namespace on attr_names(namespace);
@@ -1953,9 +1973,10 @@ grant all on blocked_logins to perun;
 grant all on blocked_attr_values to perun;
 grant all on auto_registration_groups to perun;
 grant all on invitations to perun;
+grant all on consolidator_tokens to perun;
 
 -- set initial Perun DB version
-insert into configurations values ('DATABASE VERSION','3.2.38');
+insert into configurations values ('DATABASE VERSION','3.2.39');
 
 -- insert membership types
 insert into membership_types (id, membership_type, description) values (1, 'DIRECT', 'Member is directly added into group');

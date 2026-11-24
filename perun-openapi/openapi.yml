@@ -2783,6 +2783,13 @@ components:
             items:
               $ref: "#/components/schemas/EnrichedIdentity"
 
+    EnrichedIdentityResponse:
+      description: "returns EnrichedIdentity"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/EnrichedIdentity"
+
     ConsentHubResponse:
       description: "returns ConsentHub"
       content:
@@ -17285,6 +17292,21 @@ paths:
               properties:
                 token: { type: string, description: "token to be used for joining identities" }
 
+  /urlinjsonout/registrarManager/getConsolidatorToken:
+    post:
+      tags:
+        - RegistrarManager
+      operationId: getConsolidatorToken
+      summary: Get time-limited token proving user identity in external source (for now 5 minutes).
+      description: |
+        It can be used to join user identity with another by calling consolidateIdentityUsingToken() method and passing the token.
+        Please note, that different authz (identity) must be used to perform both calls.
+      responses:
+        '200':
+          $ref: '#/components/responses/StringResponse'
+        default:
+          $ref: '#/components/responses/ExceptionResponse'
+
   /urlinjsonout/registrarManager/sendInvitation:
     post:
       tags:
@@ -18394,18 +18416,29 @@ paths:
         default:
           $ref: '#/components/responses/ExceptionResponse'
 
-  /json/registrarManager/getConsolidatorToken:
-    get:
+  /json/registrarManager/getIdentityByConsolidatorToken:
+    post:
       tags:
         - RegistrarManager
-      operationId: getConsolidatorToken
-      summary: Get time-limited token proving user identity in external source (for now 3 minutes).
+      operationId: getIdentityByConsolidatorToken
+      summary: Gets enriched identity for the identity referenced by consolidator token.
       description: |
-        It can be used to join user identity with another by calling consolidateIdentityUsingToken() method and passing the token.
-        Please note, that different authz (identity) must be used to perform both calls.
+        The token must be previously obtained by getConsolidatorToken(). This operation does not consume the token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              title: InputGetIdentityByConsolidatorToken
+              description: "input to getIdentityByConsolidatorToken"
+              type: object
+              required:
+                - token
+              properties:
+                token: { type: string, description: "token previously obtained by getConsolidatorToken" }
       responses:
         '200':
-          $ref: '#/components/responses/StringResponse'
+          $ref: '#/components/responses/EnrichedIdentityResponse'
         default:
           $ref: '#/components/responses/ExceptionResponse'
 

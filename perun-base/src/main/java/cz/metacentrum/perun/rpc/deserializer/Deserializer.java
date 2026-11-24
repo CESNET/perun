@@ -178,14 +178,15 @@ public abstract class Deserializer {
   public abstract UUID readUUID(String name);
 
   /**
-   * Check whether method that changes state is not GET.
+   * Checks that a state-changing operation is invoked using HTTP POST or PUT.
    *
-   * @throws RpcException if method is GET
+   * @throws RpcException if an unsupported HTTP method is used
    */
   public void stateChangingCheck() {
-    if (getServletRequest().getMethod().equals("GET")) {
+    String method = getServletRequest().getMethod();
+    if (!"POST".equals(method) && !"PUT".equals(method)) {
       throw new RpcException(RpcException.Type.STATE_CHANGING_CALL,
-          "This is a state changing operation. Please use HTTP POST request.");
+          "This is a state changing operation. Please use HTTP POST or PUT request.");
     }
   }
 }
