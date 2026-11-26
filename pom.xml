@@ -68,7 +68,6 @@
 		<docker-java.version>3.7.1</docker-java.version>
 		<dom4j.version>2.2.0</dom4j.version>
 		<dumbster.version>1.6</dumbster.version>
-		<expiringmap.version>0.5.11</expiringmap.version>
 		<flying-saucer-pdf.version>10.7.0</flying-saucer-pdf.version>
 		<bouncycastle.version>1.87</bouncycastle.version>
 		<google-api-services-admin-directory.version>directory_v1-rev20261104-2.9.2</google-api-services-admin-directory.version>
@@ -289,12 +288,6 @@
 				<groupId>org.dom4j</groupId>
 				<artifactId>dom4j</artifactId>
 				<version>${dom4j.version}</version>
-			</dependency>
-
-			<dependency>
-				<groupId>net.jodah</groupId>
-				<artifactId>expiringmap</artifactId>
-				<version>${expiringmap.version}</version>
 			</dependency>
 
 			<dependency>

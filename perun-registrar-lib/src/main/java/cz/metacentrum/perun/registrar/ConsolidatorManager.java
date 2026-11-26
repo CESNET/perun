@@ -125,4 +125,15 @@ public interface ConsolidatorManager {
    * @see #consolidateIdentityUsingToken(PerunSession, String)
    */
   String getConsolidatorToken(PerunSession sess) throws PerunException;
+
+  /**
+   * Return enriched identity represented by the consolidator token. This operation does not consume the token.
+   *
+   * @param sess PerunSession for authz
+   * @param token Token previously obtained by {@link #getConsolidatorToken(PerunSession)}.
+   * @return EnrichedIdentity identity represented by the token.
+   * @throws PerunException When token does not exist or is expired.
+   * @see #consolidateIdentityUsingToken(PerunSession, String)
+   */
+  EnrichedIdentity getIdentityByConsolidatorToken(PerunSession sess, String token) throws PerunException;
 }

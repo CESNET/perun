@@ -1,4 +1,4 @@
--- database version 3.2.38 (don't forget to update insert statement at the end of file)
+-- database version 3.2.39 (don't forget to update insert statement at the end of file)
 CREATE
 EXTENSION IF NOT EXISTS "unaccent";
 CREATE
@@ -727,6 +727,26 @@ create table invitations (
     constraint invitations_app_fk foreign key(application_id) references application(id) on delete set null,
     constraint invitations_vo_fk foreign key(vo_id) references vos(id) on delete cascade,
     constraint invitations_group_fk foreign key(group_id) references groups(id) on delete cascade
+);
+
+-- CONSOLIDATOR_TOKENS - time-limited tokens used to join user identities
+create table consolidator_tokens
+(
+    id integer                                 not null,
+    token varchar                                 not null,
+    actor varchar                                 not null,
+    ext_source_name varchar                         not null,
+    ext_source_type varchar                         not null,
+    ext_source_loa integer                          not null,
+    user_id integer,
+    additional_information jsonb                        not null,
+    expiration timestamp                        not null,
+    created_at timestamp default statement_timestamp() not null,
+    created_by varchar   default user                  not null,
+    consolidated_at timestamp,
+    constraint consolidator_tokens_pk primary key (id),
+    constraint consolidator_tokens_u unique (token),
+    constraint consolidator_tokens_user_fk foreign key (user_id) references users (id) on delete cascade
 );
 
 -- BLOCKED_LOGINS - logins blocked for reservation or setting
@@ -1800,6 +1820,7 @@ create sequence "consents_id_seq";
 create sequence "blocked_logins_id_seq";
 create sequence "tasks_run_id_seq";
 create sequence "invitations_id_seq";
+create sequence "consolidator_tokens_id_seq";
 
 
 create unique index idx_grp_nam_vo_parentg_u on groups (name, vo_id, coalesce(parent_group_id,'0'));
@@ -1971,7 +1992,7 @@ create index idx_fk_blk_attr_attr_names on blocked_attr_values(attr_id);
 
 -- set initial Perun DB version
 insert into configurations
-values ('DATABASE VERSION', '3.2.38');
+values ('DATABASE VERSION', '3.2.39');
 insert into configurations
 values ('suspendGroupSync', 'false');
 insert into configurations

@@ -45,8 +45,10 @@ import cz.metacentrum.perun.registrar.model.ApplicationFormItem;
 import cz.metacentrum.perun.registrar.model.ApplicationFormItemData;
 import cz.metacentrum.perun.registrar.model.EnrichedIdentity;
 import cz.metacentrum.perun.registrar.model.Identity;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -55,15 +57,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
-import net.jodah.expiringmap.ExpirationPolicy;
-import net.jodah.expiringmap.ExpiringMap;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcPerunTemplate;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -85,8 +86,10 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
   PerunBl perun;
   private JdbcPerunTemplate jdbc;
   private PerunSession registrarSession;
-  // expiring thread safe map cache
-  private ExpiringMap<String, Map<String, Object>> requestCache;
+  private static final String TOKEN_LOCK_SELECT_QUERY =
+      "select additional_information::text as additional_information, user_id as user_id from consolidator_tokens " +
+          "where token=? and expiration > now() and consolidated_at is null for update";
+  private static final SecureRandom TOKEN_RANDOM = new SecureRandom();
 
   @Override
   public List<EnrichedIdentity> checkForSimilarRichIdentities(PerunSession sess) throws PerunException {
@@ -411,7 +414,7 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
     //create nw Extsource and add it to existing user
     if (userCaller != null) {
       createdUes =
-          createExtSourceAndUserExtSource(userCaller, userInfoNonCaller.getSub(), userInfoNonCaller.getIssuer(),
+          createExtSourceAndUserExtSource(sess, userCaller, userInfoNonCaller.getSub(), userInfoNonCaller.getIssuer(),
               sess.getPerunPrincipal().getExtSourceType(), sess.getPerunPrincipal().getExtSourceLoa());
 
       ((PerunBlImpl) perun).setUserExtSourceAttributes(sess, createdUes, additionalInformationNonCaller);
@@ -421,7 +424,7 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
           Arrays.asList(userInfoNonCaller.getSub(), userInfoNonCaller.getIssuer(),
               sess.getPerunPrincipal().getExtSourceType()), " | "));
     } else {
-      createdUes = createExtSourceAndUserExtSource(userNonCaller, sess.getPerunPrincipal().getActor(),
+      createdUes = createExtSourceAndUserExtSource(sess, userNonCaller, sess.getPerunPrincipal().getActor(),
           sess.getPerunPrincipal().getExtSourceName(), sess.getPerunPrincipal().getExtSourceType(),
           sess.getPerunPrincipal().getExtSourceLoa());
       ((PerunBlImpl) perun).setUserExtSourceAttributes(sess, createdUes,
@@ -446,11 +449,54 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
   }
 
   @Override
+  public EnrichedIdentity getIdentityByConsolidatorToken(PerunSession sess, String token) throws PerunException {
+    Map<String, Object> tokenData = getUnclaimedTokenData(token);
+    if (tokenData == null) {
+      throw new InvalidTokenException(
+          "Your token for joining identities is no longer valid. Please retry from the start.");
+    }
+
+    Map<String, String> additionalInformation = readAdditionalInformation(readTokenIdentity(tokenData));
+    String name = StringUtils.defaultIfBlank(additionalInformation.get("displayName"), additionalInformation.get("cn"));
+    if (StringUtils.isBlank(name) && StringUtils.isNotBlank(additionalInformation.get("givenName")) &&
+        StringUtils.isNotBlank(additionalInformation.get("sn"))) {
+      name = additionalInformation.get("givenName") + " " + additionalInformation.get("sn");
+    }
+    String actor = (String) tokenData.get("actor");
+    String extSourceName = (String) tokenData.get("ext_source_name");
+    EnrichedIdentity identity = new EnrichedIdentity();
+    identity.setName(StringUtils.defaultIfBlank(name, actor));
+    identity.setEmail(maskEmails(additionalInformation.get("mail")));
+    identity.setOrganization(StringUtils.defaultIfBlank(additionalInformation.get("o"), extSourceName));
+
+    ExtSource extSource;
+    try {
+      extSource = perun.getExtSourcesManagerBl().getExtSourceByName(registrarSession, extSourceName);
+    } catch (ExtSourceNotExistsException ex) {
+      // A previously unknown provider may only be registered during consolidation. Dummy is enough for preview.
+      extSource = new ExtSource(extSourceName, (String) tokenData.get("ext_source_type"));
+    }
+    EnrichedExtSource enrichedExtSource = new EnrichedExtSource(extSource);
+    // Expose only display metadata, not arbitrary authentication data from the token payload.
+    Map<String, String> providerAttributes = new LinkedHashMap<>();
+    providerAttributes.put("actor", actor);
+    for (String key : List.of("sourceIdPName", "IdPOrganizationName", "authenticating-authority", "eppn")) {
+      if (StringUtils.isNotBlank(additionalInformation.get(key))) {
+        providerAttributes.put(key, additionalInformation.get(key));
+      }
+    }
+    enrichedExtSource.setAttributes(providerAttributes);
+    identity.setIdentities(List.of(enrichedExtSource));
+    return identity;
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
   public List<UserExtSource> consolidateIdentityUsingToken(PerunSession sess, String token) throws PerunException {
 
-    Map<String, Object> originalIdentity = requestCache.get(token);
+    Map<String, Object> tokenData = lockTokenData(token);
 
-    if (originalIdentity == null) {
+    if (tokenData == null) {
       InvalidTokenException ex = new InvalidTokenException(
           "Your token for joining identities is no longer valid. Please retry from the start.");
       LOG.info("Token {} for joining identities is no longer valid for current identity: {}", StringUtils.join(
@@ -459,7 +505,12 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
       throw ex;
     }
 
-    User originalUser = (User) originalIdentity.get("user");
+    Map<String, Object> originalIdentity = readTokenIdentity(tokenData);
+    Integer originalUserId = getTokenUserId(tokenData);
+    User originalUser = null;
+    if (originalUserId != null) {
+      originalUser = perun.getUsersManagerBl().getUserById(sess, originalUserId);
+    }
     User currentUser = sess.getPerunPrincipal().getUser();
 
     if (originalUser == null && currentUser == null) {
@@ -477,9 +528,7 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
       throw ex;
     }
 
-    Map<String, String> additionalAttributes = objectMapper.convertValue(originalIdentity.get("additionalInformation"),
-        new TypeReference<LinkedHashMap<String, String>>() {
-        });
+    Map<String, String> additionalAttributes = readAdditionalInformation(originalIdentity);
     String shibIdentityProvider =
         sess.getPerunPrincipal().getAdditionalInformations().get(UsersManagerBl.ORIGIN_IDENTITY_PROVIDER_KEY);
 
@@ -503,9 +552,9 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
       if (!identifiersInIntersection.isEmpty()) {
         sameIdentity = true;
       }
-    } else if (originalIdentity.get("extSourceName").equals(sess.getPerunPrincipal().getExtSourceName()) &&
-               originalIdentity.get("actor").equals(sess.getPerunPrincipal().getActor()) &&
-               originalIdentity.get("extSourceType").equals(sess.getPerunPrincipal().getExtSourceType())) {
+    } else if (Objects.equals(originalIdentity.get("extSourceName"), sess.getPerunPrincipal().getExtSourceName()) &&
+               Objects.equals(originalIdentity.get("actor"), sess.getPerunPrincipal().getActor()) &&
+               Objects.equals(originalIdentity.get("extSourceType"), sess.getPerunPrincipal().getExtSourceType())) {
       sameIdentity = true;
     }
 
@@ -546,9 +595,11 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
     }
 
     UserExtSource newUes = null;
+    User targetUser = currentUser != null ? currentUser : originalUser;
     // merge original identity into current user
     if (originalUser == null) {
-      UserExtSource ues = createExtSourceAndUserExtSource(currentUser, (String) originalIdentity.get("actor"),
+      UserExtSource ues = createExtSourceAndUserExtSource(sess,
+          currentUser, (String) originalIdentity.get("actor"),
           (String) originalIdentity.get("extSourceName"), (String) originalIdentity.get("extSourceType"),
           (Integer) originalIdentity.get("extSourceLoa"));
       ((PerunBlImpl) perun).setUserExtSourceAttributes(sess, ues, additionalAttributes);
@@ -562,7 +613,8 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
 
     // merge current identity into original user
     if (currentUser == null) {
-      UserExtSource ues = createExtSourceAndUserExtSource(originalUser, sess.getPerunPrincipal().getActor(),
+      UserExtSource ues = createExtSourceAndUserExtSource(sess,
+          originalUser, sess.getPerunPrincipal().getActor(),
           sess.getPerunPrincipal().getExtSourceName(), sess.getPerunPrincipal().getExtSourceType(),
           sess.getPerunPrincipal().getExtSourceLoa());
       ((PerunBlImpl) perun).setUserExtSourceAttributes(sess, ues, sess.getPerunPrincipal().getAdditionalInformations());
@@ -577,7 +629,7 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
 
     AuthzResolverBlImpl.refreshSession(sess);
 
-    requestCache.remove(token);
+    markTokenConsolidated(token, targetUser);
 
     if (BeansUtils.getCoreConfig().isSendIdentityAlerts()) {
       try {
@@ -619,17 +671,7 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
 
           if (MailManagerImpl.URN_USER_PREFERRED_MAIL.equals(a.getName())) {
             if (a.getValue() != null && !((String) a.getValue()).isEmpty()) {
-
-              String safeMail = ((String) a.getValue()).split("@")[0];
-
-              if (safeMail.length() > 2) {
-                safeMail = safeMail.substring(0, 1) + "****" + safeMail.substring(safeMail.length() - 1);
-              }
-
-              safeMail += "@" + ((String) a.getValue()).split("@")[1];
-
-              identity.setEmail(safeMail);
-
+              identity.setEmail(maskEmail((String) a.getValue()));
             }
           } else if ("urn:perun:user:attribute-def:def:organization".equals(a.getName())) {
             if (a.getValue() != null) {
@@ -732,6 +774,7 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
   /**
    * Creates ExtSource and UserExtSource if necessary for the purpose of joining users identities.
    *
+   * @param sess          Session of user joining their identity  ( does not have to be same as the `user` param)
    * @param user          User to add UES to
    * @param actor         Actor to add
    * @param extSourceName ExtSource name to add
@@ -740,7 +783,8 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
    * @return created UserExtSource
    * @throws PerunException when anything fails
    */
-  private UserExtSource createExtSourceAndUserExtSource(User user, String actor, String extSourceName,
+  private UserExtSource createExtSourceAndUserExtSource(PerunSession sess,
+                                                        User user, String actor, String extSourceName,
                                                         String extSourceType, int loa) throws PerunException {
 
     ExtSource extSource = new ExtSource(extSourceName, extSourceType);
@@ -756,7 +800,7 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
     ues.setExtSource(extSource);
     ues.setUserId(user.getId());
 
-    return perun.getUsersManagerBl().addUserExtSource(registrarSession, user, ues);
+    return perun.getUsersManagerBl().addUserExtSource(sess, user, ues);
 
   }
 
@@ -839,14 +883,23 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
     value.put("extSourceName", extSourceName);
     value.put("extSourceType", extSourceType);
     value.put("extSourceLoa", extSourceLoa);
-    value.put("user", user);
-    value.put("additionalInformation", sess.getPerunPrincipal().getAdditionalInformations());
+    value.put("additionalInformation", getTokenAdditionalInformation(sess));
 
-    // create token from actual properties
-    String token = registrarManager.getMailManager().getMessageAuthenticationCode(
-        System.currentTimeMillis() + actor + extSourceName + extSourceType + extSourceLoa);
+    byte[] tokenBytes = new byte[32];
+    TOKEN_RANDOM.nextBytes(tokenBytes);
+    String token = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
 
-    requestCache.putIfAbsent(token, value);
+    String identityJson = objectMapper.writeValueAsString(value);
+    try {
+      int newId = Utils.getNewId(jdbc, "consolidator_tokens_id_seq");
+      jdbc.update("insert into consolidator_tokens(id, token, actor, ext_source_name, ext_source_type, " +
+                     "ext_source_loa, user_id, additional_information, expiration, created_by) " +
+                     "values (?, ?, ?, ?, ?, ?, ?, ?::jsonb, now() + interval '5 minutes', ?)",
+          newId, token, actor, extSourceName, extSourceType, extSourceLoa, user != null ? user.getId() : null,
+          identityJson, sess.getPerunPrincipal().getActor());
+    } catch (RuntimeException ex) {
+      throw new InternalErrorException(ex);
+    }
 
     return token;
 
@@ -887,10 +940,6 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
         ExtSourcesManager.EXTSOURCE_INTERNAL);
     registrarSession = perun.getPerunSession(pp, new PerunClient());
 
-    // cache expires after 5 minutes from creation
-    requestCache =
-        ExpiringMap.builder().expiration(5, TimeUnit.MINUTES).expirationPolicy(ExpirationPolicy.CREATED).build();
-
   }
 
   public void setDataSource(DataSource dataSource) {
@@ -902,4 +951,103 @@ public class ConsolidatorManagerImpl implements ConsolidatorManager {
     this.registrarManager = registrarManager;
   }
 
+  private Map<String, Object> getUnclaimedTokenData(String token) {
+    return queryTokenData(
+        "select actor as actor, ext_source_name as ext_source_name, ext_source_type as ext_source_type, " +
+            "additional_information::text as additional_information from consolidator_tokens " +
+            "where token=? and expiration > now() and consolidated_at is null",
+        token);
+  }
+
+  private Map<String, Object> lockTokenData(String token) {
+    return queryTokenData(TOKEN_LOCK_SELECT_QUERY, token);
+  }
+
+  private Map<String, Object> queryTokenData(String query, String token) {
+    try {
+      return jdbc.queryForMap(query, token);
+    } catch (EmptyResultDataAccessException ex) {
+      return null;
+    } catch (RuntimeException ex) {
+      throw new InternalErrorException(ex);
+    }
+  }
+
+  private Map<String, String> getTokenAdditionalInformation(PerunSession sess) {
+    Map<String, String> tokenInformation =
+        new HashMap<>(sess.getPerunPrincipal().getAdditionalInformations());
+    tokenInformation.remove(PerunPrincipal.ACCESS_TOKEN);
+    return tokenInformation;
+  }
+
+  private Map<String, String> readAdditionalInformation(Map<String, Object> originalIdentity) {
+    Map<String, String> additionalInformation = objectMapper.convertValue(originalIdentity.get("additionalInformation"),
+        new TypeReference<LinkedHashMap<String, String>>() {
+        });
+    return additionalInformation != null ? additionalInformation : Collections.emptyMap();
+  }
+
+  private String maskEmails(String emails) {
+    if (emails == null || emails.isBlank()) {
+      return null;
+    }
+    List<String> maskedEmails = new ArrayList<>();
+    for (String email : emails.split(";")) {
+      if (!email.isBlank()) {
+        maskedEmails.add(maskEmail(email.trim()));
+      }
+    }
+    return String.join("; ", maskedEmails);
+  }
+
+  private String maskEmail(String email) {
+    String[] parts = email.split("@", 2);
+    if (parts.length != 2) {
+      return email;
+    }
+    String localPart = parts[0];
+    if (localPart.length() > 2) {
+      localPart = localPart.substring(0, 1) + "****" + localPart.substring(localPart.length() - 1);
+    }
+    return localPart + "@" + parts[1];
+  }
+
+  private Integer getTokenUserId(Map<String, Object> tokenData) {
+    Object userId = tokenData.get("user_id");
+    if (userId instanceof Integer) {
+      return (Integer) userId;
+    }
+    return null;
+  }
+
+  private Map<String, Object> readTokenIdentity(Map<String, Object> tokenData) {
+    Object rawIdentity = tokenData.get("additional_information");
+    if (rawIdentity == null) {
+      return new LinkedHashMap<>();
+    }
+    try {
+      if (rawIdentity instanceof String) {
+        return objectMapper.readValue((String) rawIdentity, new TypeReference<LinkedHashMap<String, Object>>() {
+        });
+      }
+      return objectMapper.convertValue(rawIdentity, new TypeReference<LinkedHashMap<String, Object>>() {
+      });
+    } catch (Exception ex) {
+      throw new InternalErrorException(ex);
+    }
+  }
+
+  private void markTokenConsolidated(String token, User targetUser) {
+    try {
+      int updatedRows = jdbc.update(
+          "update consolidator_tokens set consolidated_at=now(), user_id=coalesce(user_id, ?) " +
+              "where token=? and consolidated_at is null",
+          targetUser.getId(), token);
+      if (updatedRows != 1) {
+        throw new InternalErrorException("Failed to mark consolidator token as used.");
+      }
+    } catch (RuntimeException ex) {
+      throw new InternalErrorException(ex);
+    }
+  }
 }
