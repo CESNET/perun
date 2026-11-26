@@ -1,5 +1,12 @@
 Upgrade notes
 
+## [58.0.3](https://gitlab.ics.muni.cz/perun/perun-idm/perun/compare/v58.0.2...v58.0.3) (2026-11-26)
+
+
+### Bug Fixes
+
+* **registrar:** consolidation by token verification ([a99d9c6](https://gitlab.ics.muni.cz/perun/perun-idm/perun/commit/a99d9c6dcaf3f8bc6b92d795d255b017b8716dd3))
+
 ## [58.0.2](https://gitlab.ics.muni.cz/perun/perun-idm/perun/compare/v58.0.1...v58.0.2) (2026-11-20)
 
 

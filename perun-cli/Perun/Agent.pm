@@ -1,5 +1,5 @@
 package Perun::Agent;
-my $agentVersion = '58.0.2';
+my $agentVersion = '58.0.3';
 my $agentVersionMajor;
 if ($agentVersion !~ /^(\d+)(?{ $agentVersionMajor = $^N })\..*/i)
 {
