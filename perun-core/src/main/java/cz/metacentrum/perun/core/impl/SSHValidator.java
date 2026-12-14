@@ -52,11 +52,13 @@ public class SSHValidator {
   private static final String ECDSA_SHA2_NISTP384_CERT = "ecdsa-sha2-nistp384-cert-v01@openssh.com";
   private static final String ECDSA_SHA2_NISTP521_CERT = "ecdsa-sha2-nistp521-cert-v01@openssh.com";
   private static final String SK_ECDSA_SHA2_NISTP256_CERT = "sk-ecdsa-sha2-nistp256-cert-v01@openssh.com";
+  private static final String SSH_MLDSA44_ED25519 = "ssh-mldsa44-ed25519";
 
   private static final List<String> ALLOWED_SSH_TYPES =
       List.of(SSH_RSA, SSH_DSS, ECDSA_SHA2_NISTP256, ECDSA_SHA2_NISTP384, ECDSA_SHA2_NISTP521, SSH_ED25519,
           SSH_ED25519_CERT, SK_SSH_ED25519, SK_SSH_ED25519_CERT, SK_ECDSA_SHA2_NISTP256, SSH_RSA_CERT, SSH_DSS_CERT,
-          ECDSA_SHA2_NISTP256_CERT, ECDSA_SHA2_NISTP384_CERT, ECDSA_SHA2_NISTP521_CERT, SK_ECDSA_SHA2_NISTP256_CERT);
+          ECDSA_SHA2_NISTP256_CERT, ECDSA_SHA2_NISTP384_CERT, ECDSA_SHA2_NISTP521_CERT, SK_ECDSA_SHA2_NISTP256_CERT,
+          SSH_MLDSA44_ED25519);
 
   // for now without cert variant
   private static final List<String> RSA_SSH_TYPES = List.of(SSH_RSA);
